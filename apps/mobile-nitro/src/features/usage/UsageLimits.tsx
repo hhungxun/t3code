@@ -1,10 +1,10 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   collectHttpQuotaSources,
+  httpResetCredit,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
@@ -22,7 +22,7 @@ import {
 } from "@t3tools/shared/usageLimitsCopy";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { memo, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, type ReactNode, useMemo, useRef, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -53,6 +53,9 @@ import {
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh.ts";
 
+import { selectPresentations, useNowMinuteMs } from "./usageSelection.ts";
+import { ResetCredits } from "./UsageAccountScreen.tsx";
+
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),
   on: msg("On pace"),
@@ -60,21 +63,6 @@ const PACE_LABEL = {
 } as const;
 
 const IDLE_ATOM = Atom.make(undefined);
-
-/** Epoch ms floored to the minute, advancing each wall-clock minute. */
-export function useNowMinuteMs(): number {
-  const minute = useSyncExternalStore(minuteTick.subscribe, minuteTick.getSnapshot);
-  return Date.parse(`${minute}:00Z`);
-}
-
-export function selectPresentations<Value>(
-  presentations: ReadonlyMap<EnvironmentId, Value>,
-  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
-): ReadonlyMap<EnvironmentId, Value> {
-  return selectedEnvironmentIds === null
-    ? presentations
-    : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-}
 
 /** While `active`, refreshes the selected environments' limits on a throttle; `refresh` forces it. */
 export function useRefreshLimits(
@@ -470,34 +458,38 @@ const QuotaSourceCard = memo(function QuotaSourceCard(props: {
         <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
           {source.label}
         </Text>
-        {source.quotaAccounts?.map((account) => (
-          <View key={account.id} layout={{ gap: 4 }}>
-            <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-              {account.label}
-            </Text>
-            {account.windows.map((window) => {
-              const remaining = remainingPercent(window);
-              const reset = resetLabels(window, now, m);
-              return (
-                <View
-                  key={window.id}
-                  layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}
-                >
-                  <Text fontSize={14} color={theme.secondary} layout={{ flexShrink: 1 }}>
-                    {window.label}
-                  </Text>
-                  <Text fontSize={14} color={theme.secondary}>
-                    {`${
-                      showUsed
-                        ? m(msg`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`)
-                        : m(msg`${{ remaining }}% left`)
-                    }${reset ? ` · ${reset.compact}` : ""}`}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
-        ))}
+        {source.quotaAccounts?.map((account) => {
+          const reset = httpResetCredit(source, account, now);
+          return (
+            <View key={account.id} layout={{ gap: 4 }}>
+              <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+                {account.label}
+              </Text>
+              {account.windows.map((window) => {
+                const remaining = remainingPercent(window);
+                const reset = resetLabels(window, now, m);
+                return (
+                  <View
+                    key={window.id}
+                    layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}
+                  >
+                    <Text fontSize={14} color={theme.secondary} layout={{ flexShrink: 1 }}>
+                      {window.label}
+                    </Text>
+                    <Text fontSize={14} color={theme.secondary}>
+                      {`${
+                        showUsed
+                          ? m(msg`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`)
+                          : m(msg`${{ remaining }}% left`)
+                      }${reset ? ` · ${reset.compact}` : ""}`}
+                    </Text>
+                  </View>
+                );
+              })}
+              {reset ? <ResetCredits key={source.environmentId} {...reset} /> : null}
+            </View>
+          );
+        })}
       </View>
     </View>
   );

@@ -404,7 +404,11 @@ export interface LimitAccount {
 export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
   const sources = new Map<
     string,
-    { source: UsageLimitSourceSnapshot; environmentLabels: Set<string> }
+    {
+      source: UsageLimitSourceSnapshot;
+      environmentId: EnvironmentId;
+      environmentLabels: Set<string>;
+    }
   >();
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
@@ -413,14 +417,13 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
       const seen = sources.get(key);
       const environmentLabels = seen?.environmentLabels ?? new Set<string>();
       environmentLabels.add(presentation.entry.target.label);
-      const freshest =
-        seen && Date.parse(seen.source.checkedAt) >= Date.parse(source.checkedAt)
-          ? seen.source
-          : source;
-      sources.set(key, { source: freshest, environmentLabels });
+      if (!seen || Date.parse(seen.source.checkedAt) < Date.parse(source.checkedAt)) {
+        sources.set(key, { source, environmentId, environmentLabels });
+      }
     }
   }
-  return [...sources].map(([key, { source, environmentLabels }]) => ({
+  return [...sources].map(([key, { source, environmentId, environmentLabels }]) => ({
+    environmentId,
     ...source,
     key,
     label:
@@ -428,6 +431,27 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
         ? `${[...environmentLabels][0]} · ${source.label}`
         : source.label,
   }));
+}
+
+/** Only offer a reset for a source that explicitly advertises a live, single-use credit. */
+export function httpResetCredit(
+  source: ReturnType<typeof collectHttpQuotaSources>[number],
+  account: NonNullable<UsageLimitSourceSnapshot["quotaAccounts"]>[number],
+  now: number,
+) {
+  const credits = account.resetCredits;
+  if (
+    !credits?.availableCount ||
+    (credits.nextExpiresAt && Date.parse(credits.nextExpiresAt) <= now)
+  ) {
+    return null;
+  }
+  return {
+    environmentId: source.environmentId,
+    input: { sourceId: source.id, accountId: account.id, creditId: credits.nextCreditId },
+    credits,
+    now,
+  };
 }
 
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {

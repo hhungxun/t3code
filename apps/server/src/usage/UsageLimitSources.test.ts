@@ -139,7 +139,7 @@ it.effect("keeps malformed source URLs encodable for config subscribers", () =>
   ),
 );
 
-it.effect("publishes validated HTTP quotas as display-only accounts", () => {
+it.effect("publishes validated HTTP quotas without requiring reset support", () => {
   const window = { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 35 };
   const accounts = [
     { id: "account", label: "External plan", providerInstanceId: "work-codex", windows: [window] },
@@ -197,6 +197,75 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
         {
           usageLimitSources: {
             [UsageLimitSourceId.make("quota")]: {
+              kind: "http",
+              url: "https://quota.test/v1",
+              managementKey: "test-token",
+              enabled: true,
+            },
+          },
+        },
+        client,
+      ),
+    ),
+  );
+});
+
+it.effect("only redeems the advertised HTTP credit once and refreshes the balance", () => {
+  const sourceId = UsageLimitSourceId.make("quota");
+  const input = { sourceId, accountId: "plan", creditId: "ticket" };
+  let posts = 0;
+  const client = HttpClient.make((request, url) =>
+    Effect.sync(() => {
+      expect(url.href).toBe("https://quota.test/v1");
+      expect(request.headers.authorization).toBe("Bearer test-token");
+      if (request.method === "POST") {
+        posts++;
+        expect(request.body._tag).toBe("Uint8Array");
+        if (request.body._tag === "Uint8Array") {
+          expect(JSON.parse(new TextDecoder().decode(request.body.body))).toEqual({
+            version: 1,
+            action: "consumeResetCredit",
+            accountId: "plan",
+            creditId: "ticket",
+          });
+        }
+        return HttpClientResponse.fromWeb(request, Response.json({ outcome: "reset" }));
+      }
+      const account = {
+        id: "plan",
+        label: "Plan",
+        windows: [],
+        ...(posts === 0 ? { resetCredits: { availableCount: 1, nextCreditId: "ticket" } } : {}),
+      };
+      return HttpClientResponse.fromWeb(
+        request,
+        Response.json({ version: 1, accounts: [account] }),
+      );
+    }),
+  );
+  return Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    yield* sources.refresh;
+    expect(yield* sources.consumeResetCredit({ ...input, creditId: "stale" })).toEqual({
+      outcome: "noCredit",
+    });
+    expect(yield* sources.consumeResetCredit({ ...input, accountId: "other" })).toEqual({
+      outcome: "noCredit",
+    });
+    expect(posts).toBe(0);
+    const results = yield* Effect.all(
+      [sources.consumeResetCredit(input), sources.consumeResetCredit(input)],
+      { concurrency: 2 },
+    );
+    expect(results.map((result) => result.outcome).sort()).toEqual(["noCredit", "reset"]);
+    expect(posts).toBe(1);
+    expect((yield* sources.current)[0]?.quotaAccounts?.[0]?.resetCredits).toBeUndefined();
+  }).pipe(
+    Effect.provide(
+      layerUsageTestEnv(
+        {
+          usageLimitSources: {
+            [sourceId]: {
               kind: "http",
               url: "https://quota.test/v1",
               managementKey: "test-token",

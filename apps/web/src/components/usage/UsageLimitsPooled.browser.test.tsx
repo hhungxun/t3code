@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -88,6 +89,72 @@ it("shows the ChatGPT connection alongside a Codex subscription with limit bars"
   await expect.element(screen.getByRole("button", { name: /70% left/ }).first()).toBeVisible();
   await expect.element(screen.getByText("Shared on Local")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Manage usage" })).toBeVisible();
+});
+
+it("shows only unexpired banked credits and requires permission to redeem them", async () => {
+  const environmentId = EnvironmentId.make("primary");
+  const sourceId = UsageLimitSourceId.make("gateway");
+  const provider = claude("claudeAgent", 80, "2026-01-03T00:00:00.000Z");
+  const source = {
+    id: sourceId,
+    kind: "http" as const,
+    label: "Gateway",
+    checkedAt: provider.checkedAt,
+    accounts: [],
+    quotaAccounts: [
+      {
+        id: "plan",
+        label: "Plan",
+        windows: [],
+        resetCredits: { availableCount: 2, nextCreditId: "ticket" },
+      },
+      {
+        id: "expired",
+        label: "Expired",
+        windows: [],
+        resetCredits: { availableCount: 1, nextCreditId: "old", nextExpiresAt: provider.checkedAt },
+      },
+      { id: "normal", label: "Scheduled", windows: [] },
+    ],
+  };
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        now={now}
+        presentations={
+          new Map([
+            [
+              environmentId,
+              {
+                entry: { target: { label: "Local" } },
+                serverConfig: {
+                  providers: [
+                    {
+                      ...provider,
+                      usageLimits: {
+                        ...provider.usageLimits,
+                        checkedAt: provider.checkedAt,
+                        windows: provider.usageLimits?.windows ?? [],
+                        resetCredits: { availableCount: 1 },
+                      },
+                    },
+                  ],
+                  usageLimitSources: [source],
+                },
+              },
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+  await expect
+    .element(screen.getByText("1 reset credit banked", { exact: true }).last())
+    .toBeVisible();
+  await expect.element(screen.getByText("2 reset credits banked")).toBeVisible();
+  const buttons = screen.getByRole("button", { name: "Use reset" });
+  expect(buttons.all()).toHaveLength(2);
+  await expect.element(buttons.last()).toBeDisabled();
 });
 
 it.each([

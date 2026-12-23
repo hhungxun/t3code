@@ -3,7 +3,7 @@ import {
   HttpQuotaResponse,
   UsageLimitSourceError,
   type UsageLimitSourceConsumeResetCreditInput,
-  type ProviderConsumeResetCreditResult,
+  ProviderConsumeResetCreditResult,
   type ProviderDriverKind,
   type ServerSettings,
   UsageLimitSourceConfig,
@@ -35,7 +35,7 @@ import * as Settings from "../serverSettings.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
-const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
+const readQuotaBody = Effect.fn("UsageLimitSources.readQuotaBody")(function* (
   response: HttpClientResponse.HttpClientResponse,
 ) {
   let bytes = 0;
@@ -58,7 +58,7 @@ const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResp
       (text, chunk) => text + chunk,
     ),
   );
-  return yield* decodeHttpQuotaJson(text);
+  return text;
 });
 
 export class UsageLimitSources extends Context.Service<
@@ -235,7 +235,8 @@ export const make = Effect.gen(function* () {
         )
         .pipe(
           Effect.flatMap(HttpClientResponse.filterStatusOk),
-          Effect.flatMap(decodeHttpQuotaResponse),
+          Effect.flatMap(readQuotaBody),
+          Effect.flatMap(decodeHttpQuotaJson),
           Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
           Effect.timeout("10 seconds"),
           Effect.result,
@@ -304,29 +305,78 @@ export const make = Effect.gen(function* () {
   const refresh = refreshSources(false);
   const automaticRefresh = refreshSources(true);
 
+  const consumeHttpCredit = Effect.fn("UsageLimitSources.consumeHttpCredit")(function* (
+    input: UsageLimitSourceConsumeResetCreditInput,
+    config: UsageLimitSourceConfig,
+    managementKey: string,
+  ) {
+    // Recheck the configured URL before writing. Never accept a destination from the client or source.
+    const fresh: UsageLimitSourceSnapshot = yield* readSource(input.sourceId, config);
+    if (fresh.error) return yield* new UsageLimitSourceError({ detail: fresh.error });
+    const matches = fresh.quotaAccounts?.filter((account) => account.id === input.accountId);
+    const credit = matches?.length === 1 ? matches[0]?.resetCredits : undefined;
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    if (
+      !credit?.availableCount ||
+      credit.nextCreditId !== input.creditId ||
+      (credit.nextExpiresAt && Date.parse(credit.nextExpiresAt) <= now)
+    ) {
+      return { outcome: "noCredit" as const };
+    }
+    const request = HttpClientRequest.post(config.url).pipe(
+      HttpClientRequest.setHeader("Accept", "application/json"),
+      HttpClientRequest.bodyJsonUnsafe({
+        version: 1,
+        action: "consumeResetCredit",
+        accountId: input.accountId,
+        creditId: input.creditId,
+      }),
+    );
+    const result = yield* http
+      .execute(
+        managementKey
+          ? request.pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${managementKey}`))
+          : request,
+      )
+      .pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(readQuotaBody),
+        Effect.flatMap(
+          Schema.decodeUnknownEffect(Schema.fromJsonString(ProviderConsumeResetCreditResult)),
+        ),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Effect.timeout("10 seconds"),
+        Effect.result,
+      );
+    if (result._tag === "Failure") {
+      return yield* new UsageLimitSourceError({
+        detail: "Could not confirm the reset. Refresh limits before retrying.",
+      });
+    }
+    return result.success;
+  });
+
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
   const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
     input: UsageLimitSourceConsumeResetCreditInput,
   ) {
     const settings = yield* settingsService.getSettings.pipe(
       // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
-      Effect.mapError(() => new UsageLimitSourceError({ detail: "Could not read hub settings." })),
+      Effect.mapError(() => new UsageLimitSourceError({ detail: "Could not read settings." })),
     );
     const config = settings.usageLimitSources[input.sourceId];
-    if (!config?.enabled || config.kind !== "cliproxy") {
+    if (!config?.enabled) {
       return yield* new UsageLimitSourceError({
         detail: "The usage limit source is missing or disabled.",
       });
     }
     const managementKey = yield* readManagementKey(config);
-    if (managementKey.length === 0) {
+    if (config.kind === "cliproxy" && managementKey.length === 0) {
       return yield* new UsageLimitSourceError({ detail: missingManagementKey(config) });
     }
-    const result = yield* api.consume(
-      { url: config.url, managementKey },
-      input.accountId,
-      input.creditId,
-    );
+    const result = yield* config.kind === "http"
+      ? consumeHttpCredit(input, config, managementKey)
+      : api.consume({ url: config.url, managementKey }, input.accountId, input.creditId);
     // A redemption changes the reading, so a refused re-read must not bring back the one before it.
     const snapshot = yield* readSource(input.sourceId, config);
     const previous = yield* Ref.get(stateRef);

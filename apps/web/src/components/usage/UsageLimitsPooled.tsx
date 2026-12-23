@@ -1,6 +1,7 @@
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
+  httpResetCredit,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
@@ -43,7 +44,14 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import {
+  PaceIcon,
+  ResetCredits,
+  ResetCreditDialog,
+  barColor,
+  usePaceMark,
+  useResetCredit,
+} from "./UsageLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -779,6 +787,22 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
           />
         );
       })}
+      {pool.accounts.map((account) =>
+        account.redeem && account.limits.resetCredits?.availableCount ? (
+          <div
+            className="flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 text-sm"
+            key={account.key}
+          >
+            <AccountName account={account} className="truncate font-medium" />
+            <ResetCredits
+              environmentId={account.redeem.environmentId}
+              input={account.redeem.input}
+              credits={account.limits.resetCredits}
+              now={now}
+            />
+          </div>
+        ) : null,
+      )}
     </section>
   );
 }
@@ -831,29 +855,33 @@ export function UsageLimitsPooled({
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-3 rounded-xl border p-4">
           <h2 className="text-sm font-medium">{source.label}</h2>
-          {source.quotaAccounts?.map((account) => (
-            <div key={account.id} className="space-y-1">
-              <h3 className="text-sm font-medium">{account.label}</h3>
-              {account.windows.map((window) => {
-                const remaining = remainingPercent(window);
-                const reset = formatResetsIn(window, now, m);
-                return (
-                  <div
-                    key={window.id}
-                    className="flex justify-between gap-3 text-sm text-muted-foreground"
-                  >
-                    <span>{window.label}</span>
-                    <span>
-                      {showUsed
-                        ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
-                        : gt`${{ remaining }}% left`}
-                      {reset ? ` · ${reset}` : ""}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
+          {source.quotaAccounts?.map((account) => {
+            const reset = httpResetCredit(source, account, now);
+            return (
+              <div key={account.id} className="space-y-1">
+                <h3 className="text-sm font-medium">{account.label}</h3>
+                {account.windows.map((window) => {
+                  const remaining = remainingPercent(window);
+                  const reset = formatResetsIn(window, now, m);
+                  return (
+                    <div
+                      key={window.id}
+                      className="flex justify-between gap-3 text-sm text-muted-foreground"
+                    >
+                      <span>{window.label}</span>
+                      <span>
+                        {showUsed
+                          ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
+                          : gt`${{ remaining }}% left`}
+                        {reset ? ` · ${reset}` : ""}
+                      </span>
+                    </div>
+                  );
+                })}
+                {reset ? <ResetCredits key={source.environmentId} {...reset} /> : null}
+              </div>
+            );
+          })}
         </section>
       ))}
       {externalLinks.map((link) => (

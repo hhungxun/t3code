@@ -49,7 +49,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 **Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).
 
 - **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop). Drag the grip at an item's left edge to move it on the thread details card.
-- **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
+- **Reset credits**: Web and desktop show available credits under the provider’s limits. On mobile, tap an account for details. Choose **Use reset** and confirm to redeem a banked credit. Codex and Claude support reset credits on eligible accounts. Claude resets are unavailable on macOS Keychain logins. Antigravity’s usage command reports scheduled refills only.
 - **Provider notes**:
   - **OpenCode**: OpenCode 2 servers with usage reporting show Go allowances and Console budgets for the connected workspace. Local servers can also report Go usage from a Go API key (`OPENCODE_API_KEY`).
   - **Grok Build**: Reports monthly Auto + API quotas via `CURSOR_AUTH_TOKEN` or default-endpoint sign-in/`CURSOR_API_KEY`.
@@ -89,3 +89,20 @@ Open **Settings → Providers → Usage providers → Add HTTP source** with a G
 ```
 
 `kind` is `session`, `weekly`, `monthly`, or `other`. Setting `providerInstanceId` binds the quota windows to that instance's thread details card.
+
+### Offer reset credits from a quota source
+
+A source can add `"resetCredits": {"availableCount": 2, "nextCreditId": "single-use-id", "nextExpiresAt": "2027-01-01T00:00:00Z"}` to an account. Expiry is optional. Omit the object when there are no credits. A scheduled refill alone never creates a credit.
+
+**Use reset** asks for confirmation and requires provider management permission. T3 rechecks the balance and sends a JSON POST to the configured GET URL with the same authentication.
+
+```json
+{
+  "version": 1,
+  "action": "consumeResetCredit",
+  "accountId": "primary",
+  "creditId": "single-use-id"
+}
+```
+
+Only offer credits for free resets that clear the account's current windows. The endpoint must atomically consume the specified credit at most once, reject expired or mismatched IDs, and return `{"outcome":"reset"}`, `{"outcome":"alreadyRedeemed"}`, `{"outcome":"noCredit"}`, or `{"outcome":"nothingToReset"}`. T3 refreshes the balance after a confirmed response. If a request times out, refresh limits before trying again.

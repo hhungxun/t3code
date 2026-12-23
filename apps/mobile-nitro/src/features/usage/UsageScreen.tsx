@@ -42,12 +42,8 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import {
-  ManageUsage,
-  selectPresentations,
-  useRefreshLimits,
-  useUsageLimitBlocks,
-} from "./UsageLimits.tsx";
+import { ManageUsage, useRefreshLimits, useUsageLimitBlocks } from "./UsageLimits.tsx";
+import { selectPresentations } from "./usageSelection.ts";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";

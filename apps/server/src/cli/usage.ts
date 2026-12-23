@@ -101,8 +101,16 @@ function limitsReport(snapshot: ServerConfigSnapshot, readAt: string) {
       id: source.id,
       label: source.label,
       checkedAt: source.checkedAt,
-      accounts: source.quotaAccounts?.map((account) => ({
+      accounts: source.quotaAccounts?.map(({ resetCredits, ...account }) => ({
         ...account,
+        ...(resetCredits
+          ? {
+              resetCredits: {
+                availableCount: resetCredits.availableCount,
+                nextExpiresAt: resetCredits.nextExpiresAt,
+              },
+            }
+          : {}),
         windows: account.windows.map(reportWindow),
       })),
     })),
