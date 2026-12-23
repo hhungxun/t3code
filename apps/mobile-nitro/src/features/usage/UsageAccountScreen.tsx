@@ -37,7 +37,7 @@ import {
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { selectPresentations, useNowMinuteMs } from "./UsageLimits.tsx";
+import { selectPresentations, useNowMinuteMs } from "./usageSelection.ts";
 
 const OUTCOME_TEXT: Record<ProviderConsumeResetCreditOutcome, string> = {
   reset: msg("Reset applied. Your windows have cleared."),

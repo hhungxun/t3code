@@ -90,6 +90,14 @@ export const HttpQuotaAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   providerInstanceId: Schema.optional(ProviderInstanceId),
+  /** Opt in to same-endpoint redemption by advertising a single-use credit id. */
+  resetCredits: Schema.optional(
+    Schema.Struct({
+      availableCount: NonNegativeInt,
+      nextExpiresAt: Schema.optional(IsoDateTime),
+      nextCreditId: TrimmedNonEmptyString,
+    }),
+  ),
   windows: Schema.Array(
     Schema.Struct({
       id: ServerProviderUsageWindow.fields.id,

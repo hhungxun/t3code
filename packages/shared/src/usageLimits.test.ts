@@ -660,6 +660,7 @@ describe("pools", () => {
     ]);
     const sources = collectHttpQuotaSources(input);
     expect(sources.map((quotaSource) => quotaSource.label)).toEqual(labels);
+    expect(sources.at(-1)?.environmentId).toBe("env-b");
     expect(sources.at(-1)?.quotaAccounts?.[0]?.label).toBe("2026-09-03T11:30:00.000Z");
   });
 
